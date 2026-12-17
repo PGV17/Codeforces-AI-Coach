@@ -1,4 +1,4 @@
-# Full local development environment (RAG + dashboard + predictor + tests).
+# Full local development environment (dashboard + analysis + tests).
 -r requirements-core.txt
 
 # --- TensorFlow rating predictor ------------------------------------------------

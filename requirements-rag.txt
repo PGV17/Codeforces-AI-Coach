@@ -1,2 +1,0 @@
-# RAG API image dependencies
--r requirements-core.txt

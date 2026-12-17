@@ -1,27 +1,7 @@
-# Shared dependencies for the RAG engine, ingestion summary, and dashboard.
-# Retrieval uses the public Codeforces API directly; no vector database,
-# embedding model, or cross-encoder is required.
-
-# --- Code Parsing (fixture-only ingestion summary) ------------------------------
-tree-sitter>=0.21.0
-tree-sitter-cpp>=0.23.0
-tree-sitter-python>=0.23.0
-tree-sitter-java>=0.23.0
-
-# --- Web Framework --------------------------------------------------------------
-fastapi>=0.104.0
-uvicorn[standard]>=0.24.0
-pydantic>=2.5.0
-pydantic-settings>=2.1.0
+# Shared dependencies for Codeforces data fetching and analysis.
 
 # --- Data & Utilities -----------------------------------------------------------
 numpy>=1.26.0,<3
 pandas>=2.1.0
-python-dotenv>=1.0.0
 httpx>=0.25.0
-tqdm>=4.66.0
-orjson>=3.9.0
-
-# --- Evaluation & Metrics -------------------------------------------------------
-scikit-learn>=1.3.0
-scipy>=1.11.0
+python-dotenv>=1.0.0

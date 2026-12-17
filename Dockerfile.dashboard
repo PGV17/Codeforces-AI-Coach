@@ -1,6 +1,6 @@
 # -----------------------------------------------------------------------------
 # Streamlit Dashboard - Dockerfile
-# Python 3.11 + Streamlit + Plotly + shared telemetry/analytics code
+# Python 3.11 + Streamlit + Plotly + shared analytics code
 # -----------------------------------------------------------------------------
 
 FROM python:3.11-slim-bookworm

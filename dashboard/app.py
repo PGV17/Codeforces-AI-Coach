@@ -4,7 +4,6 @@ dashboard/app.py
 Streamlit dashboard for the Codeforces AI Coach.
 """
 
-import os
 import sys
 import asyncio
 from pathlib import Path
@@ -19,14 +18,11 @@ import numpy as np
 # Add parent directory to path for imports
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from ai.ingest.fetch import fetch_all
-from ai.rag.retrieve import retrieve_chunks
-from ai.rag.generate import generate_improvement_plan
+from ai.fetch import fetch_all
+from ai.analysis import generate_rating_analysis
 
 
 # --- Configuration -------------------------------------------------------------
-DEFAULT_TOP_K = int(os.getenv("RETRIEVAL_TOP_K", "20"))
-
 VERDICT_LABELS = {
     "OK": "Accepted",
     "WRONG_ANSWER": "Wrong answer",
@@ -40,17 +36,6 @@ VERDICT_LABELS = {
     "SKIPPED": "Skipped",
     "UNKNOWN": "Unknown",
 }
-
-PATTERN_LABELS = {
-    "wrong_answer": "Wrong answers",
-    "complexity_or_io": "Time-limit and complexity",
-    "memory_usage": "Memory usage",
-    "runtime_error": "Runtime errors",
-    "compilation_error": "Compilation errors",
-    "off_by_one": "Off-by-one mistakes",
-    "edge_case": "Edge cases",
-}
-
 
 st.set_page_config(
     page_title="Codeforces AI Coach",
@@ -98,10 +83,6 @@ def init_session_state():
         st.session_state.rating_data = None
     if "submissions" not in st.session_state:
         st.session_state.submissions = None
-    if "improvement_plan" not in st.session_state:
-        st.session_state.improvement_plan = None
-    if "retrieved_chunks" not in st.session_state:
-        st.session_state.retrieved_chunks = []
 
 
 init_session_state()
@@ -135,20 +116,6 @@ def format_verdict(verdict: Optional[str]) -> str:
     return f'<span class="{cls}">{verdict_label(verdict)}</span>'
 
 
-def pattern_label(pattern: str) -> str:
-    """Return a human-readable issue label."""
-    return PATTERN_LABELS.get(
-        pattern,
-        pattern.replace("_", " ").capitalize(),
-    )
-
-
-def problem_url(contest_id: Optional[int], index: Optional[str]) -> str:
-    if contest_id is None or not index:
-        return ""
-    return f"https://codeforces.com/problemset/problem/{contest_id}/{index}"
-
-
 def count_unique_solved(submissions: List[Dict[str, Any]]) -> int:
     """Count distinct accepted problems."""
     solved = set()
@@ -174,126 +141,6 @@ def recent_trend(ratings: List[int]) -> str:
     if change < -25:
         return "Declining"
     return "Steady"
-
-
-def render_problem_card(chunk: Any):
-    """Render one practice problem from retrieved attempts."""
-    contest_id = chunk.contest_id
-    index = chunk.problem_index
-    name = chunk.problem_name or f"Problem {contest_id}{index}"
-    rating = chunk.problem_rating
-    result = verdict_label(chunk.verdict)
-    topics = ", ".join(chunk.tags) if chunk.tags else "General practice"
-    url = problem_url(contest_id, index)
-
-    with st.container(border=True):
-        col1, col2 = st.columns([4, 1])
-        with col1:
-            st.markdown(f"**{contest_id}{index} - {name}**")
-            detail = [f"Rating {rating or 'unrated'}", f"Result: {result}", f"Topics: {topics}"]
-            st.caption(" | ".join(detail))
-            if chunk.chunk_type == "rating_gap":
-                st.markdown("Stretch problem above your current rating. Try it after the core set.")
-            elif chunk.verdict and chunk.verdict != "OK":
-                st.markdown("Revisit this problem with a fresh approach and check the edge cases you missed.")
-            else:
-                st.markdown("Re-solve this problem to reinforce the core idea.")
-        with col2:
-            if url:
-                st.markdown(f"[Open problem]({url})")
-
-
-def render_practice_focus(evidence: List[Any]):
-    """Render recent struggles and stretch problems in plain language."""
-    recent = []
-    stretch = []
-    seen = set()
-
-    for chunk in evidence:
-        if chunk.chunk_type == "rating_progress":
-            continue
-        if chunk.contest_id is None or not chunk.problem_index:
-            continue
-        key = (int(chunk.contest_id), str(chunk.problem_index))
-        if key in seen:
-            continue
-        seen.add(key)
-        if chunk.chunk_type == "rating_gap":
-            stretch.append(chunk)
-        else:
-            recent.append(chunk)
-
-    if recent:
-        st.subheader("Recent Struggles")
-        for chunk in recent[:8]:
-            render_problem_card(chunk)
-
-    if stretch:
-        st.subheader("Stretch Problems")
-        for chunk in stretch[:6]:
-            render_problem_card(chunk)
-
-    if not recent and not stretch:
-        st.info("No specific problems were found yet. Try another focus area.")
-
-
-def render_study_problems(plan: Any):
-    """Render the plan's practice problems as a clickable table."""
-    rows = []
-    seen = set()
-    for recommendation in plan.recommendations:
-        for problem in recommendation.practice_problems:
-            key = (problem.contest_id, problem.index)
-            if key in seen:
-                continue
-            seen.add(key)
-            rows.append({
-                "Problem": f"{problem.contest_id}{problem.index} - {problem.name}",
-                "Rating": problem.rating or "Unrated",
-                "Why it helps": problem.reason,
-                "Practice": problem.url or problem_url(problem.contest_id, problem.index),
-            })
-
-    if not rows:
-        st.info("No specific practice problems were available for this plan.")
-        return
-
-    frame = pd.DataFrame(rows)
-    st.dataframe(
-        frame,
-        use_container_width=True,
-        hide_index=True,
-        column_config={
-            "Practice": st.column_config.LinkColumn(
-                "Practice",
-                display_text="Open problem",
-            ),
-        },
-    )
-
-
-def render_weekly_schedule(plan: Any):
-    """Render day-by-day study blocks."""
-    if not plan.weekly_schedule:
-        st.info("Rebuild the plan to generate a daily training schedule.")
-        return
-
-    st.subheader("Weekly Training Schedule")
-    for index, block in enumerate(plan.weekly_schedule):
-        with st.expander(f"{block.day}: {block.focus}", expanded=index == 0):
-            col1, col2, col3, col4 = st.columns(4)
-            with col1:
-                st.metric("Warm-up", block.warmup_rating or "Rest")
-            with col2:
-                st.metric("Core", block.core_rating or "Review")
-            with col3:
-                st.metric("Stretch", block.stretch_rating or "Optional")
-            with col4:
-                st.metric("Time per problem", f"{block.time_limit_minutes} min")
-
-            st.markdown(f"**Editorial rule:** {block.editorial_guidance}")
-            for task in block.tasks:
-                st.markdown(f"- {task}")
 
 
 # --- Sidebar -------------------------------------------------------------------
@@ -325,8 +172,6 @@ with st.sidebar:
             st.session_state.mode = mode_value
             with st.spinner(f"Loading profile for {handle}..."):
                 asyncio.run(load_data(handle, mode_value))
-            st.session_state.improvement_plan = None
-            st.session_state.retrieved_chunks = []
             st.success(
                 f"Profile loaded: {len(st.session_state.rating_data)} contests "
                 f"and {len(st.session_state.submissions)} submissions."
@@ -350,37 +195,19 @@ with st.sidebar:
     st.caption("Built for AI Engineer portfolio demonstration")
 
 
-# --- Main Tabs -----------------------------------------------------------------
+# --- Main Content --------------------------------------------------------------
 
 if not st.session_state.handle:
     st.info("Enter a Codeforces handle in the sidebar and click **Load Profile** to begin.")
 
     st.markdown("### What this dashboard shows")
-    col1, col2, col3 = st.columns(3)
-
-    with col1:
-        st.markdown("""
-        **Performance Analysis**
-        - Profile snapshot and recent form
-        - Rating progression and contest changes
-        - Submission results and topic mastery
-        """)
-
-    with col2:
-        st.markdown("""
-        **Practice Focus**
-        - Problems to revisit from recent rounds
-        - Recent struggles and stretch problems
-        - Targeted practice by weak topic
-        """)
-
-    with col3:
-        st.markdown("""
-        **Study Plan**
-        - A clear diagnosis of what is holding you back
-        - A day-by-day training schedule
-        - Specific problems and contest strategy
-        """)
+    st.markdown("""
+    **Performance Analysis**
+    - Profile snapshot and recent form
+    - Rating analysis with trend, volatility, and next-contest prediction
+    - Rating progression and contest changes
+    - Submission results and topic mastery
+    """)
 
     st.markdown("---")
     st.markdown("### Try a sample profile")
@@ -389,14 +216,8 @@ if not st.session_state.handle:
     st.code("Benq     # Top US competitor")
 
 else:
-    tab1, tab2, tab3 = st.tabs([
-        "Performance Analysis",
-        "Practice Focus",
-        "Study Plan",
-    ])
-
-    # --- Tab 1: Performance Analysis -------------------------------------------
-    with tab1:
+    # --- Performance Analysis --------------------------------------------------
+    with st.container():
         st.header("Performance Analysis")
 
         if not st.session_state.rating_data:
@@ -441,6 +262,36 @@ else:
             st.caption(
                 f"Based on {len(ratings)} rated contests and "
                 f"{len(submissions)} recent submissions."
+            )
+
+            # Rating Analysis
+            analysis = generate_rating_analysis(
+                st.session_state.handle,
+                rating_data,
+                submissions,
+            )
+            prediction = analysis.get("predictions") or {}
+
+            st.subheader("Rating Analysis")
+            an1, an2, an3, an4 = st.columns(4)
+            with an1:
+                st.metric("Volatility", analysis["volatility"].title())
+            with an2:
+                st.metric("Avg Rating Swing", round(analysis["volatilityScore"]))
+            with an3:
+                st.metric(
+                    "Predicted Next Rating",
+                    prediction.get("predicted_rating", "N/A"),
+                )
+            with an4:
+                st.metric(
+                    "Prediction Confidence",
+                    str(prediction.get("confidence", "N/A")).title(),
+                )
+            st.caption(
+                f"Trend: {analysis['trend'].title()} | "
+                f"Major drops: {len(analysis['majorDrops'])} | "
+                f"Major gains: {len(analysis['majorGains'])}"
             )
 
             # Rating Progression & Contest Changes
@@ -673,140 +524,6 @@ else:
                     st.plotly_chart(fig_lang, use_container_width=True)
             else:
                 st.info("Load a profile with recent submissions to see outcome and topic analysis.")
-
-    # --- Tab 2: Practice Focus -------------------------------------------------
-    with tab2:
-        st.header("Practice Focus")
-
-        if not st.session_state.rating_data:
-            st.info("Load a profile to find problems to revisit.")
-        else:
-            focus = st.text_input(
-                "What do you want to focus on? (optional)",
-                placeholder="e.g., data structures, dp, graphs, segment tree",
-                help="Leave empty for a broad practice list.",
-            )
-
-            button_label = (
-                "Refresh Problems to Revisit"
-                if st.session_state.retrieved_chunks
-                else "Find Problems to Revisit"
-            )
-            if st.button(button_label, type="primary", use_container_width=True):
-                with st.spinner("Finding problems to revisit..."):
-                    response = retrieve_chunks(
-                        handle=st.session_state.handle,
-                        query=focus or "recent struggles weak topics rating gap practice",
-                        top_k=DEFAULT_TOP_K,
-                    )
-                    st.session_state.retrieved_chunks = response.chunks
-                st.success("Practice list ready!")
-
-            if st.session_state.retrieved_chunks:
-                render_practice_focus(st.session_state.retrieved_chunks)
-            else:
-                st.info(
-                    "Choose a focus area if you want one, then select "
-                    "**Find Problems to Revisit**."
-                )
-
-    # --- Tab 3: Study Plan -----------------------------------------------------
-    with tab3:
-        st.header("Personalized Study Plan")
-
-        focus = st.text_input(
-            "What do you want to work on? (optional)",
-            placeholder="e.g., dp, greedy, graphs, implementation",
-            help="Leave empty for a complete plan.",
-        )
-
-        if st.button("Build Study Plan", type="primary", use_container_width=True):
-            if st.session_state.handle:
-                with st.spinner("Finding your focus areas..."):
-                    response = retrieve_chunks(
-                        handle=st.session_state.handle,
-                        query=focus or "comprehensive improvement plan",
-                        top_k=DEFAULT_TOP_K,
-                    )
-                    st.session_state.retrieved_chunks = response.chunks
-
-                with st.spinner("Building your study plan..."):
-                    plan = generate_improvement_plan(
-                        handle=st.session_state.handle,
-                        focus=focus if focus else None,
-                        top_k=DEFAULT_TOP_K,
-                        mode=st.session_state.mode,
-                        rating_history=st.session_state.rating_data,
-                        submissions=st.session_state.submissions,
-                    )
-                    st.session_state.improvement_plan = plan
-
-                st.success("Study plan ready!")
-                st.rerun()
-            else:
-                st.error("Load a Codeforces profile first.")
-
-        plan = st.session_state.improvement_plan
-        if plan:
-            diagnosis = plan.diagnosis
-
-            # Diagnosis summary
-            st.subheader("Diagnosis Summary")
-            if plan.coach_summary:
-                st.markdown(plan.coach_summary)
-
-            diag1, diag2, diag3, diag4 = st.columns(4)
-            with diag1:
-                st.metric("Current Rating", diagnosis.current_rating or "N/A")
-            with diag2:
-                st.metric("Recent Trend", diagnosis.rating_trend.value.title())
-            with diag3:
-                st.metric("Volatility", diagnosis.volatility.title())
-            with diag4:
-                st.metric("Contests", diagnosis.total_contests)
-
-            if diagnosis.weak_tags:
-                st.markdown("**Main Focus Areas**")
-                for weak_tag in diagnosis.weak_tags[:3]:
-                    failed = weak_tag.get("failedSubmissions", 0)
-                    avg_rating = weak_tag.get("avgRating")
-                    detail = f"{failed} failed submission{'s' if failed != 1 else ''}"
-                    if avg_rating:
-                        detail += f" around rating {avg_rating}"
-                    st.markdown(f"- **{weak_tag.get('tag', 'Unknown')}**: {detail}")
-
-            if diagnosis.failure_patterns:
-                st.markdown("**Patterns to Fix**")
-                for pattern, count in list(diagnosis.failure_patterns.items())[:4]:
-                    st.markdown(f"- {pattern_label(pattern)} ({count})")
-
-            # Day-by-day schedule
-            render_weekly_schedule(plan)
-
-            # Concrete problems
-            st.subheader("Upsolve & Practice Problems")
-            render_study_problems(plan)
-
-            # Contest strategy
-            if plan.contest_strategy:
-                st.subheader("Contest Strategy")
-                for index, rule in enumerate(plan.contest_strategy, start=1):
-                    st.markdown(f"{index}. {rule}")
-
-            # Recommendation details
-            if plan.recommendations:
-                st.subheader("Focus Areas")
-                for index, recommendation in enumerate(plan.recommendations):
-                    with st.expander(
-                        f"{recommendation.priority.value.title()} priority - {recommendation.tag}",
-                        expanded=index == 0,
-                    ):
-                        st.markdown(recommendation.issue_summary)
-        else:
-            st.info(
-                "Load a profile, then select **Build Study Plan** to get your "
-                "diagnosis, weekly schedule, and contest strategy."
-            )
 
 # --- Footer --------------------------------------------------------------------
 

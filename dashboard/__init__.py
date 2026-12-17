@@ -1,5 +1,5 @@
 """
-Streamlit Dashboard for Codeforces RAG System
+Streamlit Dashboard for Codeforces AI Coach
 """
 from .app import main
 

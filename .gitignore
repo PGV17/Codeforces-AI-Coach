@@ -12,8 +12,6 @@ node_modules/
 dist/
 
 # Runtime data
-bm25_index/
-models/
 *.log
 
 # Environment

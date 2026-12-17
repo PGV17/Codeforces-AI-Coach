@@ -169,7 +169,7 @@ def predict(ratings_raw: list[float]) -> dict:
     }
 
 
-# Backwards-compatible alias used by the RAG layer.
+# Backwards-compatible alias.
 predict_rating = predict
 
 

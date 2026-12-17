@@ -1,81 +1,4 @@
 services:
-  # --- MongoDB ------------------------------------------------------------------
-  mongodb:
-    image: mongo:7-jammy
-    container_name: cf-mongodb
-    restart: unless-stopped
-    environment:
-      MONGO_INITDB_DATABASE: codeforces
-    volumes:
-      - mongodb_data:/data/db
-    ports:
-      # Host port 27018 avoids collisions with a local MongoDB on 27017.
-      - "127.0.0.1:27018:27017"
-    healthcheck:
-      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-      start_period: 10s
-    networks:
-      - cf-network
-
-  # --- RAG Backend (FastAPI + Codeforces telemetry) -----------------------------
-  rag-api:
-    build:
-      context: .
-      dockerfile: Dockerfile.rag
-    container_name: cf-rag-api
-    restart: unless-stopped
-    environment:
-      MONGODB_URI: mongodb://mongodb:27017/codeforces
-      INGEST_MODE: "${INGEST_MODE:-fixture}"
-      LLM_PROVIDER: "${LLM_PROVIDER:-mock}"
-      LOG_LEVEL: "${LOG_LEVEL:-INFO}"
-    volumes:
-      - ./ai:/app/ai
-    depends_on:
-      mongodb:
-        condition: service_healthy
-    ports:
-      - "8001:8001"
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8001/health"]
-      interval: 15s
-      timeout: 5s
-      retries: 10
-      start_period: 20s
-    networks:
-      - cf-network
-
-  # --- MCP Server (Express + SSE) -----------------------------------------------
-  mcp-server:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    container_name: cf-mcp-server
-    restart: unless-stopped
-    environment:
-      MONGODB_URI: mongodb://mongodb:27017/codeforces
-      RAG_API_URL: http://rag-api:8001
-      PORT: 8080
-      NODE_ENV: production
-    ports:
-      - "8080:8080"
-    depends_on:
-      mongodb:
-        condition: service_healthy
-      rag-api:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-      start_period: 15s
-    networks:
-      - cf-network
-
   # --- Streamlit Dashboard ------------------------------------------------------
   dashboard:
     build:
@@ -84,25 +7,6 @@ services:
     container_name: cf-dashboard
     restart: unless-stopped
     environment:
-      RAG_API_URL: http://rag-api:8001
-      MCP_SERVER_URL: http://mcp-server:8080
-      STREAMLIT_SERVER_PORT: 8501
-      STREAMLIT_SERVER_ADDRESS: 0.0.0.0
-      INGEST_MODE: "${INGEST_MODE:-fixture}"
-      LLM_PROVIDER: "${LLM_PROVIDER:-mock}"
+      MAX_SUBMISSIONS: "${MAX_SUBMISSIONS:-500}"
     ports:
       - "8501:8501"
-    depends_on:
-      rag-api:
-        condition: service_healthy
-      mcp-server:
-        condition: service_healthy
-    networks:
-      - cf-network
-
-volumes:
-  mongodb_data:
-
-networks:
-  cf-network:
-    driver: bridge
